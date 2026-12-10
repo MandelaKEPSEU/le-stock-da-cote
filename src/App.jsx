@@ -26,7 +26,6 @@ import {
   FileText,
   Camera,
   ImagePlus,
-  Building2,
   Check,
   Trees,
   Layers,
@@ -45,6 +44,7 @@ import {
   useNavigate,
   useParams,
   useLocation,
+  useNavigationType,
 } from 'react-router-dom';
 import { db, result, photos } from './supabase';
 const C = createContext();
@@ -153,8 +153,7 @@ function Auth({ register = false }) {
                 options: { data, emailRedirectTo: location.origin },
               })
             );
-            if (!d.session)
-              M('Désactivez la confirmation des emails dans Supabase pour la démonstration.');
+            if (!d.session) M('Consultez votre messagerie pour confirmer votre inscription.');
             else nav('/');
           } else {
             await result(db.auth.signInWithPassword({ email, password }));
@@ -165,7 +164,7 @@ function Auth({ register = false }) {
         {register && (
           <>
             <h2>Votre entreprise</h2>
-            <p>Informations facultatives pour le prototype.</p>
+            <p>Vous pouvez compléter ces informations ultérieurement.</p>
             {[
               ['first_name', 'Prénom'],
               ['last_name', 'Nom'],
@@ -392,11 +391,11 @@ function SettingsPage() {
             <>
               <BrandLogo />
               <h2>Le Stock d’à côté</h2>
-              <p>Version 4.4 — Prototype de marketplace professionnelle de réemploi local.</p>
+              <p>Version 4.6.1 — Plateforme professionnelle de réemploi local.</p>
             </>
           ) : (
             <>
-              <h2>Conditions de démonstration</h2>
+              <h2>Conditions d’utilisation</h2>
               <p>
                 Les paiements, livraisons et vérifications d’entreprise sont simulés. Aucune
                 transaction réelle n’est effectuée.
@@ -451,11 +450,20 @@ function SettingsPage() {
     </div>
   );
 }
+const scrollPositions = new Map();
+const catalogFilters = new Map();
+
 function AnimatedRoutes({ children }) {
   const location = useLocation();
+  const navigationType = useNavigationType();
   return (
     <AnimatePresence mode="wait" initial={false}>
-      <PageTransition key={location.pathname}>
+      <PageTransition
+        key={location.key}
+        entryKey={location.key}
+        restore={navigationType === 'POP'}
+        positions={scrollPositions}
+      >
         <Routes location={location}>{children}</Routes>
       </PageTransition>
     </AnimatePresence>
@@ -467,7 +475,7 @@ function Profile() {
   return (
     <>
       <h1>Profil professionnel</h1>
-      <p>Facultatif pour la démonstration.</p>
+
       <Link className="button" to="/catalog">
         Passer / Retour au catalogue
       </Link>
@@ -509,74 +517,6 @@ function Profile() {
     </>
   );
 }
-function Seller({ id }) {
-  const q = useLoad(
-    useCallback(
-      () => result(db.from('public_profiles').select('*').eq('id', id).maybeSingle()),
-      [id]
-    )
-  );
-  return q.data ? (
-    <Link className="seller-link" to={'/companies/' + id}>
-      <Building2 size={15} />
-      {q.data.company_name}
-    </Link>
-  ) : null;
-}
-function Company() {
-  const { id } = useParams();
-  const q = useLoad(
-    useCallback(
-      async () => ({
-        p: await result(db.from('public_profiles').select('*').eq('id', id).single()),
-        rows: await photos(
-          await result(
-            db
-              .from('listings')
-              .select(select)
-              .eq('seller_id', id)
-              .eq('status', 'active')
-              .gt('quantity', 0)
-          )
-        ),
-      }),
-      [id]
-    )
-  );
-  return (
-    <Wait q={q}>
-      {({ p, rows }) => (
-        <>
-          <Back />
-          <section>
-            <Building2 size={36} />
-            <h1>{p.company_name}</h1>
-            <p>
-              {p.city} {p.postal_code}
-            </p>
-            <p>{p.description}</p>
-          </section>
-          <h2>Annonces disponibles ({rows.length})</h2>
-          <div className="cards">
-            {rows.map((r) => (
-              <article key={r.id}>
-                <Link to={'/listings/' + r.id}>
-                  <Picture r={r} />
-                  <div className="inside">
-                    <h2>{r.title}</h2>
-                    <strong>
-                      {euro(r.unit_price)} / {r.unit}
-                    </strong>
-                  </div>
-                </Link>
-              </article>
-            ))}
-          </div>
-        </>
-      )}
-    </Wait>
-  );
-}
 function Back() {
   const nav = useNavigate();
   return (
@@ -595,13 +535,20 @@ function Picture({ r }) {
 }
 function Catalog({ mine = false }) {
   const { user } = useApp();
-  const [search, S] = useState(''),
-    [cat, K] = useState(''),
-    [condition, Cond] = useState(''),
-    [city, City] = useState(''),
-    [max, Max] = useState(''),
-    [unit, Unit] = useState(''),
-    [material, Material] = useState('');
+  const { key } = useLocation();
+  const filterKey = user.id + ':' + key;
+  const saved = catalogFilters.get(filterKey);
+  const [search, S] = useState(saved?.search ?? ''),
+    [cat, K] = useState(saved?.cat ?? ''),
+    [condition, Cond] = useState(saved?.condition ?? ''),
+    [city, City] = useState(saved?.city ?? ''),
+    [max, Max] = useState(saved?.max ?? ''),
+    [unit, Unit] = useState(saved?.unit ?? ''),
+    [material, Material] = useState(saved?.material ?? ''),
+    [expanded, setExpanded] = useState(saved?.expanded ?? false);
+  useEffect(() => {
+    catalogFilters.set(filterKey, { search, cat, condition, city, max, unit, material, expanded });
+  }, [filterKey, search, cat, condition, city, max, unit, material, expanded]);
   const q = useLoad(
     useCallback(
       async () =>
@@ -617,6 +564,7 @@ function Catalog({ mine = false }) {
                   .from('listings')
                   .select(select)
                   .eq('status', 'active')
+                  .neq('seller_id', user.id)
                   .gt('quantity', 0)
                   .order('created_at', { ascending: false })
           )
@@ -654,7 +602,7 @@ function Catalog({ mine = false }) {
               </option>
             ))}
         </select>
-        <details>
+        <details open={expanded} onToggle={(e) => setExpanded(e.currentTarget.open)}>
           <summary>
             <SlidersHorizontal size={18} /> Filtres avancés <ChevronRight size={16} />
           </summary>
@@ -727,7 +675,7 @@ function Catalog({ mine = false }) {
                     <Picture r={r} />
                     <div className="inside">
                       <small>
-                        {r.categories?.name} · {r.city}
+                        {r.categories?.name} · {r.city} ({r.postal_code})
                       </small>
                       <h2>{r.title}</h2>
                       <strong>
@@ -738,7 +686,7 @@ function Catalog({ mine = false }) {
                       </p>
                     </div>
                   </Link>
-                  <Seller id={r.seller_id} />
+
                   {mine && (
                     <Link className="listing-edit" to={'/listings/' + r.id + '/edit'}>
                       <Pencil size={14} strokeWidth={1.7} /> Modifier
@@ -755,7 +703,7 @@ function Catalog({ mine = false }) {
 }
 function Detail() {
   const { id } = useParams(),
-    { user, add } = useApp();
+    { user, add, cart } = useApp();
   const [qty, Q] = useState(1),
     [message, M] = useState('');
   const q = useLoad(
@@ -767,67 +715,76 @@ function Detail() {
   );
   return (
     <Wait q={q}>
-      {(r) => (
-        <>
-          <Back />
-          <h1>{r.title}</h1>
-          <div className="detail">
-            <div>
-              <Picture r={r} />
-              {r.listing_images.slice(1).map((i) => (
-                <img key={i.id} className="thumb" src={i.url} alt="Matériau" />
-              ))}
-            </div>
-            <section>
-              <Seller id={r.seller_id} />
-              <p>
-                {r.city} · {r.postal_code}
-              </p>
-              <h2>
-                {euro(r.unit_price)} / {r.unit}
-              </h2>
-              <p>{r.description}</p>
-              <p>
-                {r.material} · {r.dimensions} · {r.quantity} {r.unit} disponibles
-              </p>
-              <p>
-                État :{' '}
-                {{ new: 'Neuf', very_good: 'Très bon', good: 'Bon', used: 'Usagé' }[r.condition]}
-              </p>
-              {r.seller_id === user.id ? (
-                <Link className="button" to={'/listings/' + id + '/edit'}>
-                  Modifier
-                </Link>
-              ) : (
-                <Form
-                  label="Ajouter au panier"
-                  submit={() => {
-                    add(r, Number(qty));
-                    M('Ajouté au panier');
-                  }}
-                >
-                  <label>
-                    Quantité
-                    <input
-                      type="number"
-                      min={['piece', 'lot'].includes(r.unit) ? 1 : 0.001}
-                      max={r.quantity}
-                      step={['piece', 'lot'].includes(r.unit) ? 1 : 0.001}
-                      value={qty}
-                      onChange={(e) => Q(e.target.value)}
-                    />
-                  </label>
-                </Form>
-              )}
-              {message && (
+      {(r) => {
+        const remaining = Math.max(
+          0,
+          Math.round(
+            (Number(r.quantity) - Number(cart.find((item) => item.id === r.id)?.qty || 0)) * 1000
+          ) / 1000
+        );
+        return (
+          <>
+            <Back />
+            <h1>{r.title}</h1>
+            <div className="detail">
+              <div>
+                <Picture r={r} />
+                {r.listing_images.slice(1).map((i) => (
+                  <img key={i.id} className="thumb" src={i.url} alt="Matériau" />
+                ))}
+              </div>
+              <section>
                 <p>
-                  {message} · <Link to="/cart">Voir le panier</Link>
+                  {r.city} · {r.postal_code}
                 </p>
-              )}
-            </section>
-          </div>
-        </>
-      )}
+                <h2>
+                  {euro(r.unit_price)} / {r.unit}
+                </h2>
+                <p>{r.description}</p>
+                <p>
+                  {r.material} · {r.dimensions} · {r.quantity} {r.unit} disponibles
+                </p>
+                <p>
+                  État :{' '}
+                  {{ new: 'Neuf', very_good: 'Très bon', good: 'Bon', used: 'Usagé' }[r.condition]}
+                </p>
+                {r.seller_id === user.id ? (
+                  <Link className="button" to={'/listings/' + id + '/edit'}>
+                    Modifier
+                  </Link>
+                ) : remaining <= 0 || r.status !== 'active' ? (
+                  <p>Aucune quantité supplémentaire disponible.</p>
+                ) : (
+                  <Form
+                    label="Ajouter au panier"
+                    submit={() => {
+                      add(r, Number(qty));
+                      M('Ajouté au panier');
+                    }}
+                  >
+                    <label>
+                      Quantité (maximum : {remaining})
+                      <input
+                        type="number"
+                        min={['piece', 'lot'].includes(r.unit) ? 1 : 0.001}
+                        max={remaining}
+                        step={['piece', 'lot'].includes(r.unit) ? 1 : 0.001}
+                        value={qty}
+                        onChange={(e) => Q(e.target.value)}
+                      />
+                    </label>
+                  </Form>
+                )}
+                {message && (
+                  <p>
+                    {message} · <Link to="/cart">Voir le panier</Link>
+                  </p>
+                )}
+              </section>
+            </div>
+          </>
+        );
+      }}
     </Wait>
   );
 }
@@ -1073,6 +1030,35 @@ function ListingForm() {
     </Wait>
   );
 }
+// Vérification du stock actuel avant le devis et avant la commande.
+async function checkCartStock(cart, userId) {
+  const rows = await result(
+    db
+      .from('listings')
+      .select('id,seller_id,status,quantity,unit')
+      .in(
+        'id',
+        cart.map((r) => r.id)
+      )
+  );
+  for (const item of cart) {
+    const row = rows.find((r) => r.id === item.id);
+    const qty = Number(item.qty);
+    if (
+      !row ||
+      row.seller_id === userId ||
+      row.status !== 'active' ||
+      !Number.isFinite(qty) ||
+      qty <= 0 ||
+      qty > Number(row.quantity) ||
+      (['piece', 'lot'].includes(row.unit) && !Number.isInteger(qty))
+    ) {
+      throw Error(
+        `Stock insuffisant pour ${item.title}. Revenez au panier pour retirer cet article.`
+      );
+    }
+  }
+}
 function Cart({ checkout = false }) {
   const { cart, setCart, profile, user } = useApp(),
     nav = useNavigate();
@@ -1142,6 +1128,7 @@ function Cart({ checkout = false }) {
                 <Form
                   label="Commander et payer"
                   submit={async () => {
+                    await checkCartStock(cart, user.id);
                     const id = await result(
                       db.rpc('create_order', {
                         p_items: cart.map((r) => ({ listing_id: r.id, quantity: r.qty })),
@@ -1156,37 +1143,31 @@ function Cart({ checkout = false }) {
                 />
               </>
             ) : (
-              <Form label="Calculer mes frais" submit={(f) => Q(Object.fromEntries(f))}>
+              <Form
+                label="Calculer mes frais"
+                submit={async (f) => {
+                  await checkCartStock(cart, user.id);
+                  Q(Object.fromEntries(f));
+                }}
+              >
                 <h2>Entreprise qui commande</h2>
                 <Field name="company" label="Nom de l’entreprise" value={profile.company_name} />
                 <Field name="email" label="Email" type="email" value={user.email} />
                 <Field
                   name="billing_address"
                   label="Adresse entreprise"
-                  value={profile.address || '10 rue de la Démo'}
+                  value={profile.address || ''}
                 />
                 <Field
                   name="billing_postal_code"
                   label="Code postal entreprise"
-                  value={profile.postal_code || '77000'}
+                  value={profile.postal_code || ''}
                 />
-                <Field
-                  name="billing_city"
-                  label="Commune entreprise"
-                  value={profile.city || 'Melun'}
-                />
+                <Field name="billing_city" label="Commune entreprise" value={profile.city || ''} />
                 <h2>Adresse de livraison (modifiable)</h2>
-                <Field
-                  name="address"
-                  label="Adresse"
-                  value={profile.address || '10 rue de la Démo'}
-                />
-                <Field
-                  name="postal_code"
-                  label="Code postal"
-                  value={profile.postal_code || '77000'}
-                />
-                <Field name="city" label="Commune" value={profile.city || 'Melun'} />
+                <Field name="address" label="Adresse" value={profile.address || ''} />
+                <Field name="postal_code" label="Code postal" value={profile.postal_code || ''} />
+                <Field name="city" label="Commune" value={profile.city || ''} />
               </Form>
             )
           ) : (
@@ -1221,7 +1202,7 @@ function Tracking({ r }) {
     <section>
       <h2>Suivi de livraison</h2>
       <p>Livraison estimée : {date.toLocaleDateString('fr-FR')}</p>
-      <small>Simulation de démonstration</small>
+      <small>Suivi simulé</small>
       <ol className="tracking">
         {stages.map((x, i) => (
           <li className={i <= step ? 'complete' : ''} key={x}>
@@ -1243,7 +1224,7 @@ function Tracking({ r }) {
   );
 }
 function Home() {
-  const { profile } = useApp();
+  const { profile, user } = useApp();
   const q = useLoad(
     useCallback(
       () =>
@@ -1260,12 +1241,13 @@ function Home() {
               .from('listings')
               .select(select)
               .eq('status', 'active')
+              .neq('seller_id', user.id)
               .gt('quantity', 0)
               .order('created_at', { ascending: false })
               .limit(30)
           )
         ),
-      []
+      [user.id]
     )
   );
   return (
@@ -1397,14 +1379,7 @@ function Orders({ sales = false, confirmation = false }) {
             ? db.from('orders').select('*,order_items(*)').eq('id', id)
             : db.from('orders').select('*,order_items(*)').order('created_at', { ascending: false })
       );
-      const names = await result(db.from('public_profiles').select('id,company_name'));
-      const map = Object.fromEntries(names.map((p) => [p.id, p.company_name]));
-      return rows.map((r) => ({
-        ...r,
-        companies: sales
-          ? r.buyer_company || ''
-          : (r.order_items || []).map((i) => map[i.seller_id] || '').join(' '),
-      }));
+      return rows;
     }, [sales, id])
   );
   return (
@@ -1425,7 +1400,7 @@ function Orders({ sales = false, confirmation = false }) {
       </h1>
       {!id && (
         <input
-          placeholder="Rechercher une commande, matière, entreprise…"
+          placeholder="Rechercher une commande, matière…"
           value={search}
           onChange={(e) => S(e.target.value)}
         />
@@ -1446,7 +1421,12 @@ function Orders({ sales = false, confirmation = false }) {
                   </p>
                   {sales ? (
                     <>
-                      <p>Entreprise acheteuse : {r.companies || 'Non renseignée'}</p>
+                      <p>
+                        Destination :{' '}
+                        {r.buyer_city || r.buyer_postal_code
+                          ? `${r.buyer_city || ''} ${r.buyer_postal_code || ''}`
+                          : 'Non renseignée'}
+                      </p>
                       <p>
                         {r.listing_title} · {r.material} · {r.quantity} {r.unit}
                       </p>
@@ -1474,7 +1454,6 @@ function Orders({ sales = false, confirmation = false }) {
                             {i.listing_title} · {i.material} · {i.quantity} {i.unit} ·{' '}
                             {euro(i.subtotal)}
                           </p>
-                          <Seller id={i.seller_id} />
                         </div>
                       ))}
                       <p>
@@ -1577,7 +1556,16 @@ function AuthenticatedApp({ user, dark, setDark }) {
   };
   const add = (r, qty) => {
     const old = cart.find((x) => x.id === r.id);
-    if (!Number.isFinite(qty) || qty <= 0 || qty + (old?.qty || 0) > r.quantity)
+    const total = Math.round((qty + Number(old?.qty || 0)) * 1000) / 1000;
+    if (
+      r.seller_id === user.id ||
+      r.status !== 'active' ||
+      !Number.isFinite(qty) ||
+      qty <= 0 ||
+      Math.abs(qty * 1000 - Math.round(qty * 1000)) > 1e-7 ||
+      (['piece', 'lot'].includes(r.unit) && !Number.isInteger(qty)) ||
+      total > Number(r.quantity)
+    )
       throw Error('Quantité indisponible');
     setCart([
       ...cart.filter((x) => x.id !== r.id),
@@ -1586,7 +1574,7 @@ function AuthenticatedApp({ user, dark, setDark }) {
         title: r.title,
         unit: r.unit,
         unit_price: r.unit_price,
-        qty: qty + (old?.qty || 0),
+        qty: total,
       },
     ]);
   };
@@ -1665,7 +1653,6 @@ function AuthenticatedApp({ user, dark, setDark }) {
         <main>
           <AnimatedRoutes>
             <Route path="/" element={<Home />} />
-            <Route path="/companies/:id" element={<Company />} />
             <Route path="/catalog" element={<Catalog />} />
             <Route path="/my-listings" element={<Catalog mine />} />
             <Route path="/listings/new" element={<ListingForm />} />
