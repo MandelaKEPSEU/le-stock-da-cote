@@ -1,3 +1,5 @@
+import PostalCodeCityInput from './PostalCodeCityInput';
+import { matchesPreferences, matchesSearch, normalize } from './materialSearch';
 import { AnimatePresence } from 'framer-motion';
 import PageTransition from './PageTransition';
 import {
@@ -109,11 +111,36 @@ function Form({ children, submit, label = 'Enregistrer' }) {
     </form>
   );
 }
+const placeholders = {
+  title: 'Ex. : Chutes de chêne massif',
+  material: 'Ex. : Chêne, cuivre',
+  dimensions: 'Ex. : 120 × 30 × 2 cm',
+  quantity: 'Ex. : 15',
+  unit_price: 'Ex. : 4,50',
+  first_name: 'Ex. : Camille',
+  last_name: 'Ex. : Martin',
+  company_name: 'Ex. : Atelier du bois',
+  company: 'Ex. : Atelier du bois',
+  siret: '14 chiffres',
+  phone: 'Ex. : 06 12 34 56 78',
+  address: 'Ex. : 12 rue des Lilas',
+  billing_address: 'Ex. : 12 rue des Lilas',
+  email: 'Ex. : contact@entreprise.fr',
+  description: 'Présentez votre activité',
+};
 function Field({ name, label, value = '', type = 'text', required = true, ...props }) {
   return (
     <label>
       {label}
-      <input name={name} defaultValue={value ?? ''} type={type} required={required} {...props} />
+      {!required && ' (facultatif)'}
+      <input
+        placeholder={placeholders[name]}
+        name={name}
+        defaultValue={value ?? ''}
+        type={type}
+        required={required}
+        {...props}
+      />
     </label>
   );
 }
@@ -172,11 +199,10 @@ function Auth({ register = false }) {
               ['siret', 'SIRET'],
               ['phone', 'Téléphone'],
               ['address', 'Adresse'],
-              ['postal_code', 'Code postal'],
-              ['city', 'Commune'],
             ].map(([n, l]) => (
               <Field key={n} name={n} label={l} required={false} />
             ))}
+            <PostalCodeCityInput required={false} />
             <fieldset>
               <legend>Matériaux qui vous intéressent</legend>
               {['Bois', 'Métal', 'Autres'].map((x) => (
@@ -391,7 +417,7 @@ function SettingsPage() {
             <>
               <BrandLogo />
               <h2>Le Stock d’à côté</h2>
-              <p>Version 4.6.1 — Plateforme professionnelle de réemploi local.</p>
+              <p>Version 4.6.2 — Plateforme professionnelle de réemploi local.</p>
             </>
           ) : (
             <>
@@ -501,12 +527,11 @@ function Profile() {
           ['siret', 'SIRET'],
           ['phone', 'Téléphone'],
           ['address', 'Adresse'],
-          ['postal_code', 'Code postal'],
-          ['city', 'Ville'],
           ['description', 'Présentation'],
         ].map(([n, l]) => (
           <Field key={n} name={n} label={l} value={profile?.[n]} required={false} />
         ))}
+        <PostalCodeCityInput postal={profile.postal_code} city={profile.city} required={false} />
         <fieldset>
           <legend>Matériaux qui vous intéressent</legend>
           {['Bois', 'Métal', 'Autres'].map((x) => (
@@ -534,7 +559,7 @@ function Picture({ r }) {
   );
 }
 function Catalog({ mine = false }) {
-  const { user } = useApp();
+  const { user, profile } = useApp();
   const { key } = useLocation();
   const filterKey = user.id + ':' + key;
   const saved = catalogFilters.get(filterKey);
@@ -545,10 +570,21 @@ function Catalog({ mine = false }) {
     [max, Max] = useState(saved?.max ?? ''),
     [unit, Unit] = useState(saved?.unit ?? ''),
     [material, Material] = useState(saved?.material ?? ''),
-    [expanded, setExpanded] = useState(saved?.expanded ?? false);
+    [expanded, setExpanded] = useState(saved?.expanded ?? false),
+    [all, setAll] = useState(saved?.all ?? false);
   useEffect(() => {
-    catalogFilters.set(filterKey, { search, cat, condition, city, max, unit, material, expanded });
-  }, [filterKey, search, cat, condition, city, max, unit, material, expanded]);
+    catalogFilters.set(filterKey, {
+      search,
+      cat,
+      condition,
+      city,
+      max,
+      unit,
+      material,
+      expanded,
+      all,
+    });
+  }, [filterKey, search, cat, condition, city, max, unit, material, expanded, all]);
   const q = useLoad(
     useCallback(
       async () =>
@@ -587,6 +623,14 @@ function Catalog({ mine = false }) {
         </Link>
       </div>
       <div className="filters">
+        {!mine && !!profile.interests?.length && (
+          <>
+            <p>{all ? 'Toutes les annonces' : 'Préférences : ' + profile.interests.join(', ')}</p>
+            <button type="button" onClick={() => setAll(!all)}>
+              {all ? 'Appliquer mes préférences' : 'Voir toutes les annonces'}
+            </button>
+          </>
+        )}
         <input
           placeholder="Rechercher un matériau ou une ville"
           value={search}
@@ -658,13 +702,14 @@ function Catalog({ mine = false }) {
         {(rows) => {
           const filtered = rows.filter(
             (r) =>
-              (!material || r.material.toLowerCase().includes(material.toLowerCase())) &&
+              (mine || all || matchesPreferences(r, profile.interests)) &&
+              (!material || normalize(r.material).includes(normalize(material))) &&
               (!cat || r.category_id === cat) &&
               (!condition || r.condition === condition) &&
               (!unit || r.unit === unit) &&
               (!max || Number(r.unit_price) <= Number(max)) &&
               (!city || `${r.city} ${r.postal_code}`.toLowerCase().includes(city.toLowerCase())) &&
-              [r.title, r.material, r.city].join(' ').toLowerCase().includes(search.toLowerCase())
+              matchesSearch(r, search)
           );
           return (
             <div className="cards">
@@ -742,7 +787,9 @@ function Detail() {
                 </h2>
                 <p>{r.description}</p>
                 <p>
-                  {r.material} · {r.dimensions} · {r.quantity} {r.unit} disponibles
+                  {r.material}
+                  {r.dimensions?.trim() ? ` · ${r.dimensions}` : ''} · {r.quantity} {r.unit}{' '}
+                  disponibles
                 </p>
                 <p>
                   État :{' '}
@@ -832,6 +879,7 @@ function ListingForm() {
               if (!v.material?.trim()) throw Error('Précisez la matière');
               v.material = v.material.trim();
               v.description = v.description || '';
+              v.dimensions = v.dimensions?.trim() || null;
               v.seller_id = user.id;
               v.quantity = Number(v.quantity);
               v.unit_price = Number(v.unit_price);
@@ -929,9 +977,15 @@ function ListingForm() {
             })()}
             <label>
               Description
-              <textarea name="description" defaultValue={r.description} />
+              <textarea
+                name="description"
+                required
+                placeholder="Ex. : Chutes de mobilier, bois brut non traité."
+                defaultValue={r.description}
+              />
             </label>
-            <Field name="dimensions" label="Dimensions" value={r.dimensions} />
+            <Field name="dimensions" label="Dimensions" value={r.dimensions} required={false} />
+            <small>Indiquez les dimensions approximatives si elles sont pertinentes.</small>
             <label>
               État
               <select name="condition" defaultValue={r.condition || 'good'}>
@@ -971,14 +1025,12 @@ function ListingForm() {
               type="number"
               min="0"
               step="0.01"
-              value={r.unit_price ?? 0}
+              value={r.unit_price ?? ''}
               required={false}
             />
-            <Field name="city" label="Ville" value={r.city || profile.city} />
-            <Field
-              name="postal_code"
-              label="Code postal"
-              value={r.postal_code || profile.postal_code}
+            <PostalCodeCityInput
+              postal={r.postal_code || profile.postal_code}
+              city={r.city || profile.city}
             />
             <fieldset>
               <legend>Photos (5 maximum)</legend>
@@ -1158,16 +1210,14 @@ function Cart({ checkout = false }) {
                   label="Adresse entreprise"
                   value={profile.address || ''}
                 />
-                <Field
-                  name="billing_postal_code"
-                  label="Code postal entreprise"
-                  value={profile.postal_code || ''}
+                <PostalCodeCityInput
+                  prefix="billing_"
+                  postal={profile.postal_code}
+                  city={profile.city}
                 />
-                <Field name="billing_city" label="Commune entreprise" value={profile.city || ''} />
                 <h2>Adresse de livraison (modifiable)</h2>
                 <Field name="address" label="Adresse" value={profile.address || ''} />
-                <Field name="postal_code" label="Code postal" value={profile.postal_code || ''} />
-                <Field name="city" label="Commune" value={profile.city || ''} />
+                <PostalCodeCityInput postal={profile.postal_code} city={profile.city} />
               </Form>
             )
           ) : (
@@ -1340,7 +1390,7 @@ function Home() {
       </div>
       <Wait q={recent}>
         {(rows) => {
-          const matches = rows.filter((r) => profile.interests?.includes(r.categories?.name));
+          const matches = rows.filter((r) => matchesPreferences(r, profile.interests));
           return matches.length ? (
             <div className="cards">
               {matches.slice(0, 4).map((r) => (
@@ -1358,7 +1408,7 @@ function Home() {
               ))}
             </div>
           ) : (
-            <p>Choisissez vos matériaux favoris pour personnaliser cet espace.</p>
+            <p>Aucune annonce ne correspond actuellement à vos préférences.</p>
           );
         }}
       </Wait>
